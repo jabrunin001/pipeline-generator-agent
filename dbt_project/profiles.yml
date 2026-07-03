@@ -1,0 +1,8 @@
+pipeline_agent:
+  target: dev
+  outputs:
+    dev:
+      type: duckdb
+      path: "pipeline_agent.duckdb"
+      schema: main
+      threads: 1

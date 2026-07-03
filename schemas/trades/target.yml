@@ -1,0 +1,24 @@
+model: stg_trades
+source_seed: raw_trades
+description: Cleaned, typed BTC trades staging table.
+columns:
+  - name: trade_id
+    type: bigint
+    nullable: false
+    unique: true
+  - name: symbol
+    type: varchar
+    nullable: false
+    accepted_values: ["BTC-USD"]
+  - name: quantity_btc
+    type: double
+    nullable: false
+  - name: price_usd
+    type: double
+    nullable: false
+  - name: executed_at
+    type: timestamp
+    nullable: false
+  - name: venue
+    type: varchar
+    nullable: false

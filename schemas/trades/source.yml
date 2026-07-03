@@ -1,0 +1,21 @@
+seed: raw_trades
+description: Raw BTC trade export from the exchange. All columns are strings; values are messy.
+columns:
+  - name: id
+    type: varchar
+    description: Trade identifier, prefixed with 'T' (e.g. 'T1001').
+  - name: sym
+    type: varchar
+    description: Trading pair symbol.
+  - name: qty_sats
+    type: varchar
+    description: Filled quantity in satoshis (1 BTC = 100,000,000 sats). May be empty.
+  - name: price_usd
+    type: varchar
+    description: Fill price in USD.
+  - name: ts
+    type: varchar
+    description: Execution timestamp, formatted 'YYYY-MM-DD HH:MM:SS'.
+  - name: venue
+    type: varchar
+    description: Execution venue.
