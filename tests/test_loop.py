@@ -1,6 +1,6 @@
 from pathlib import Path
 
-from agent.loop import run_agent
+from agent.loop import run_agent, _dispatch
 from tests.conftest import FakeLLM, GOOD_SQL, BAD_SQL, tool_block, response
 
 CASE = Path(__file__).resolve().parent.parent / "schemas" / "trades"
@@ -38,3 +38,9 @@ def test_exhausts_iterations_and_fails():
     assert result.success is False
     assert result.attempts == 2
     assert result.final_sql is not None
+
+
+def test_dispatch_write_model_missing_sql_is_error():
+    out = _dispatch(tool_block("write_model", {}), "stg_trades")
+    assert out.ok is False
+    assert "sql" in out.content.lower()

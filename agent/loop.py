@@ -77,6 +77,9 @@ def run_agent(case_dir: Path, llm, max_iterations: int = 4, max_turns: int = 12)
             trace.append("claude: refused")
             return Result(False, attempts, trace, final_sql)
 
+        if getattr(resp, "stop_reason", None) == "max_tokens":
+            trace.append("claude: (response truncated at max_tokens)")
+
         # Preserve full content (incl. thinking blocks) for the next turn.
         messages.append({"role": "assistant", "content": resp.content})
 
@@ -120,7 +123,10 @@ def run_agent(case_dir: Path, llm, max_iterations: int = 4, max_turns: int = 12)
 
 def _dispatch(tu, model_name: str) -> tools.ToolResult:
     if tu.name == "write_model":
-        return tools.write_model(model_name, tu.input["sql"])
+        sql = tu.input.get("sql")
+        if not sql:
+            return tools.ToolResult(False, "write_model requires a non-empty 'sql'.")
+        return tools.write_model(model_name, sql)
     if tu.name == "run_dbt":
         return tools.run_dbt(model_name)
     if tu.name == "run_tests":
