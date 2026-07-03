@@ -36,6 +36,8 @@ def write_model(model_name: str, sql: str) -> ToolResult:
 
 
 def write_schema(model_name: str, schema_yml: str) -> None:
+    if not _SAFE_NAME.match(model_name):
+        raise ValueError(f"Invalid model name: {model_name!r}")
     STAGING_DIR.mkdir(parents=True, exist_ok=True)
     (STAGING_DIR / f"{model_name}.yml").write_text(schema_yml)
 
@@ -89,14 +91,17 @@ def _from_run_results() -> tuple[bool, str]:
 def _dbt(args: list[str]) -> subprocess.CompletedProcess:
     # dbt 1.10.x rejects --profiles-dir as a global flag; use the env var.
     env = {**os.environ, "DBT_PROFILES_DIR": str(DBT_DIR)}
-    return subprocess.run(
-        ["dbt", "--no-use-colors", *args],
-        cwd=DBT_DIR,
-        env=env,
-        capture_output=True,
-        text=True,
-        timeout=_DBT_TIMEOUT,
-    )
+    cmd = ["dbt", "--no-use-colors", *args]
+    try:
+        return subprocess.run(
+            cmd, cwd=DBT_DIR, env=env,
+            capture_output=True, text=True, timeout=_DBT_TIMEOUT,
+        )
+    except subprocess.TimeoutExpired:
+        return subprocess.CompletedProcess(
+            cmd, returncode=124, stdout="",
+            stderr=f"dbt timed out after {_DBT_TIMEOUT}s: {' '.join(args)}",
+        )
 
 
 def _tail(text: str, n: int = 30) -> str:

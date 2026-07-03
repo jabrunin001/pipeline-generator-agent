@@ -1,5 +1,7 @@
 import json
 
+import pytest
+
 from agent import tools
 
 
@@ -44,3 +46,14 @@ def test_from_run_results_all_pass(tmp_path, monkeypatch):
     ok, summary = tools._from_run_results()
     assert ok is True
     assert summary == "all nodes passed"
+
+
+def test_write_schema_rejects_unsafe_name():
+    with pytest.raises(ValueError):
+        tools.write_schema("../evil", "x")
+
+
+def test_write_schema_writes_into_staging(tmp_path, monkeypatch):
+    monkeypatch.setattr(tools, "STAGING_DIR", tmp_path)
+    tools.write_schema("stg_trades", "version: 2\n")
+    assert (tmp_path / "stg_trades.yml").read_text() == "version: 2\n"
