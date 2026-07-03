@@ -15,3 +15,4 @@ logs/
 
 # SDD scratch
 .superpowers/
+dbt_project/.user.yml
