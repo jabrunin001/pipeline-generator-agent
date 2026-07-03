@@ -10,6 +10,10 @@ dbt_packages/
 logs/
 *.duckdb
 
+# agent-generated staging model output (real dbt integration tests write here)
+dbt_project/models/staging/*
+!dbt_project/models/staging/.gitkeep
+
 # OS
 .DS_Store
 

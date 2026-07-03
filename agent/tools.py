@@ -91,7 +91,12 @@ def _from_run_results() -> tuple[bool, str]:
 def _dbt(args: list[str]) -> subprocess.CompletedProcess:
     # dbt 1.10.x rejects --profiles-dir as a global flag; use the env var.
     env = {**os.environ, "DBT_PROFILES_DIR": str(DBT_DIR)}
-    cmd = ["dbt", "--no-use-colors", *args]
+    # --no-partial-parse: the loop writes schema.yml (contract tests) before the
+    # model file exists. dbt's partial-parse cache can permanently orphan those
+    # test nodes from that first parse ("depends on a node ... not found"),
+    # silently dropping them from every later `dbt test` even after the model
+    # is written. Forcing a full reparse each invocation avoids that false pass.
+    cmd = ["dbt", "--no-use-colors", "--no-partial-parse", *args]
     try:
         return subprocess.run(
             cmd, cwd=DBT_DIR, env=env,
