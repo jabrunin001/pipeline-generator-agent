@@ -1,0 +1,24 @@
+name: pipeline_agent
+version: "0.1.0"
+config-version: 2
+profile: pipeline_agent
+
+model-paths: ["models"]
+seed-paths: ["seeds"]
+macro-paths: ["macros"]
+
+models:
+  pipeline_agent:
+    staging:
+      +materialized: table
+
+seeds:
+  pipeline_agent:
+    raw_trades:
+      +column_types:
+        id: varchar
+        sym: varchar
+        qty_sats: varchar
+        price_usd: varchar
+        ts: varchar
+        venue: varchar

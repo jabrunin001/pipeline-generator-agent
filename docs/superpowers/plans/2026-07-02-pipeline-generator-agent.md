@@ -6,7 +6,7 @@
 
 **Architecture:** A Python orchestrator (`agent/loop.py`) drives a manual Anthropic tool-use loop. Claude gets three tools — `write_model`, `run_dbt`, `run_tests` — implemented in `agent/tools.py` against a bundled dbt + DuckDB project. The target schema is the contract: `agent/contract.py` deterministically generates the `schema.yml` tests, so the agent must satisfy tests it did not author. The orchestrator owns guardrails only (iteration cap, sandboxed writes, tight error injection).
 
-**Tech Stack:** Python 3.11, `anthropic` SDK, `dbt-core` + `dbt-duckdb` 1.11, `pyyaml`, `pytest`.
+**Tech Stack:** Python 3.11, `anthropic` SDK, `dbt-core` + `dbt-duckdb` 1.10.x (1.11 is not yet on PyPI), `pyyaml`, `pytest`.
 
 ## Global Constraints
 
@@ -17,7 +17,7 @@
 - `strict: true` lives on the tool definition (sibling of `name`/`input_schema`), not on `tool_choice`.
 - The agent may write files only under `dbt_project/models/staging/`; dbt execution is confined to the bundled DuckDB.
 - Tests run offline with no API key (mocked LLM); a live smoke test is gated behind `ANTHROPIC_API_KEY`.
-- All dbt is invoked via subprocess with `cwd=dbt_project`, global flags first: `dbt --no-use-colors --profiles-dir . <cmd> --select <model>`.
+- All dbt is invoked via subprocess with `cwd=dbt_project` and `DBT_PROFILES_DIR` set to the dbt project dir (dbt 1.10.x rejects `--profiles-dir` as a global flag): `dbt --no-use-colors <cmd> --select <model>`.
 
 ---
 
@@ -432,6 +432,7 @@ Expected: FAIL — `ModuleNotFoundError: No module named 'agent.tools'`
 from __future__ import annotations
 
 import json
+import os
 import re
 import subprocess
 from dataclasses import dataclass
@@ -465,6 +466,8 @@ def write_model(model_name: str, sql: str) -> ToolResult:
 
 
 def write_schema(model_name: str, schema_yml: str) -> None:
+    if not _SAFE_NAME.match(model_name):
+        raise ValueError(f"Invalid model name: {model_name!r}")
     STAGING_DIR.mkdir(parents=True, exist_ok=True)
     (STAGING_DIR / f"{model_name}.yml").write_text(schema_yml)
 
@@ -479,14 +482,16 @@ def run_dbt(model_name: str) -> ToolResult:
 
 
 def run_tests(model_name: str) -> ToolResult:
-    return _run_phase("test", model_name)
+    # The test phase is the contract oracle: zero selected tests must FAIL,
+    # never silently pass.
+    return _run_phase("test", model_name, require_results=True)
 
 
-def _run_phase(phase: str, model_name: str) -> ToolResult:
+def _run_phase(phase: str, model_name: str, require_results: bool = False) -> ToolResult:
     RUN_RESULTS.unlink(missing_ok=True)
     proc = _dbt([phase, "--select", model_name])
     if RUN_RESULTS.exists():
-        ok, summary = _from_run_results()
+        ok, summary = _from_run_results(require_results=require_results)
     else:  # dbt failed before writing results (e.g. a Jinja/parse error)
         ok = proc.returncode == 0
         summary = _tail(proc.stdout + "\n" + proc.stderr)
@@ -494,10 +499,14 @@ def _run_phase(phase: str, model_name: str) -> ToolResult:
     return ToolResult(ok, _clip(f"[dbt {phase}] {label}\n{summary}"))
 
 
-def _from_run_results() -> tuple[bool, str]:
+def _from_run_results(require_results: bool = False) -> tuple[bool, str]:
     data = json.loads(RUN_RESULTS.read_text())
+    results = data.get("results", [])
+    if require_results and not results:
+        return False, ("0 test nodes selected — expected contract tests for this "
+                       "model (does the model exist and match the schema?)")
     problems = []
-    for r in data.get("results", []):
+    for r in results:
         status = r.get("status")
         if status in _OK_STATUSES:
             continue
@@ -516,13 +525,22 @@ def _from_run_results() -> tuple[bool, str]:
 
 
 def _dbt(args: list[str]) -> subprocess.CompletedProcess:
-    return subprocess.run(
-        ["dbt", "--no-use-colors", "--profiles-dir", ".", *args],
-        cwd=DBT_DIR,
-        capture_output=True,
-        text=True,
-        timeout=_DBT_TIMEOUT,
-    )
+    # dbt 1.10.x rejects --profiles-dir as a global flag; use the env var.
+    # --no-partial-parse: the loop writes schema.yml (contract tests) before the
+    # model file exists, and dbt's partial-parse cache would otherwise orphan
+    # those tests across the separate seed/run/test subprocess invocations.
+    env = {**os.environ, "DBT_PROFILES_DIR": str(DBT_DIR)}
+    cmd = ["dbt", "--no-use-colors", "--no-partial-parse", *args]
+    try:
+        return subprocess.run(
+            cmd, cwd=DBT_DIR, env=env,
+            capture_output=True, text=True, timeout=_DBT_TIMEOUT,
+        )
+    except subprocess.TimeoutExpired:
+        return subprocess.CompletedProcess(
+            cmd, returncode=124, stdout="",
+            stderr=f"dbt timed out after {_DBT_TIMEOUT}s: {' '.join(args)}",
+        )
 
 
 def _tail(text: str, n: int = 30) -> str:
@@ -945,6 +963,9 @@ def run_agent(case_dir: Path, llm, max_iterations: int = 4, max_turns: int = 12)
             trace.append("claude: refused")
             return Result(False, attempts, trace, final_sql)
 
+        if getattr(resp, "stop_reason", None) == "max_tokens":
+            trace.append("claude: (response truncated at max_tokens)")
+
         # Preserve full content (incl. thinking blocks) for the next turn.
         messages.append({"role": "assistant", "content": resp.content})
 
@@ -988,7 +1009,10 @@ def run_agent(case_dir: Path, llm, max_iterations: int = 4, max_turns: int = 12)
 
 def _dispatch(tu, model_name: str) -> tools.ToolResult:
     if tu.name == "write_model":
-        return tools.write_model(model_name, tu.input["sql"])
+        sql = tu.input.get("sql")
+        if not sql:  # e.g. a turn truncated at max_tokens
+            return tools.ToolResult(False, "write_model requires a non-empty 'sql'.")
+        return tools.write_model(model_name, sql)
     if tu.name == "run_dbt":
         return tools.run_dbt(model_name)
     if tu.name == "run_tests":
