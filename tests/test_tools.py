@@ -48,6 +48,15 @@ def test_from_run_results_all_pass(tmp_path, monkeypatch):
     assert summary == "all nodes passed"
 
 
+def test_from_run_results_zero_test_nodes_is_failure(tmp_path, monkeypatch):
+    rr = tmp_path / "run_results.json"
+    rr.write_text(json.dumps({"results": []}))
+    monkeypatch.setattr(tools, "RUN_RESULTS", rr)
+    ok, summary = tools._from_run_results(require_results=True)
+    assert ok is False
+    assert "0 test nodes" in summary
+
+
 def test_write_schema_rejects_unsafe_name():
     with pytest.raises(ValueError):
         tools.write_schema("../evil", "x")

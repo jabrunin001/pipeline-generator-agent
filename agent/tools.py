@@ -52,14 +52,14 @@ def run_dbt(model_name: str) -> ToolResult:
 
 
 def run_tests(model_name: str) -> ToolResult:
-    return _run_phase("test", model_name)
+    return _run_phase("test", model_name, require_results=True)
 
 
-def _run_phase(phase: str, model_name: str) -> ToolResult:
+def _run_phase(phase: str, model_name: str, require_results: bool = False) -> ToolResult:
     RUN_RESULTS.unlink(missing_ok=True)
     proc = _dbt([phase, "--select", model_name])
     if RUN_RESULTS.exists():
-        ok, summary = _from_run_results()
+        ok, summary = _from_run_results(require_results=require_results)
     else:  # dbt failed before writing results (e.g. a Jinja/parse error)
         ok = proc.returncode == 0
         summary = _tail(proc.stdout + "\n" + proc.stderr)
@@ -67,10 +67,14 @@ def _run_phase(phase: str, model_name: str) -> ToolResult:
     return ToolResult(ok, _clip(f"[dbt {phase}] {label}\n{summary}"))
 
 
-def _from_run_results() -> tuple[bool, str]:
+def _from_run_results(require_results: bool = False) -> tuple[bool, str]:
     data = json.loads(RUN_RESULTS.read_text())
+    results = data.get("results", [])
+    if require_results and not results:
+        return False, ("0 test nodes selected — expected contract tests for this "
+                       "model (does the model exist and match the schema?)")
     problems = []
-    for r in data.get("results", []):
+    for r in results:
         status = r.get("status")
         if status in _OK_STATUSES:
             continue
