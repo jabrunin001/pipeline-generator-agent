@@ -6,7 +6,7 @@
 
 **Architecture:** A Python orchestrator (`agent/loop.py`) drives a manual Anthropic tool-use loop. Claude gets three tools — `write_model`, `run_dbt`, `run_tests` — implemented in `agent/tools.py` against a bundled dbt + DuckDB project. The target schema is the contract: `agent/contract.py` deterministically generates the `schema.yml` tests, so the agent must satisfy tests it did not author. The orchestrator owns guardrails only (iteration cap, sandboxed writes, tight error injection).
 
-**Tech Stack:** Python 3.11, `anthropic` SDK, `dbt-core` + `dbt-duckdb` 1.11, `pyyaml`, `pytest`.
+**Tech Stack:** Python 3.11, `anthropic` SDK, `dbt-core` + `dbt-duckdb` 1.10.x (1.11 is not yet on PyPI), `pyyaml`, `pytest`.
 
 ## Global Constraints
 
@@ -17,7 +17,7 @@
 - `strict: true` lives on the tool definition (sibling of `name`/`input_schema`), not on `tool_choice`.
 - The agent may write files only under `dbt_project/models/staging/`; dbt execution is confined to the bundled DuckDB.
 - Tests run offline with no API key (mocked LLM); a live smoke test is gated behind `ANTHROPIC_API_KEY`.
-- All dbt is invoked via subprocess with `cwd=dbt_project`, global flags first: `dbt --no-use-colors --profiles-dir . <cmd> --select <model>`.
+- All dbt is invoked via subprocess with `cwd=dbt_project` and `DBT_PROFILES_DIR` set to the dbt project dir (dbt 1.10.x rejects `--profiles-dir` as a global flag): `dbt --no-use-colors <cmd> --select <model>`.
 
 ---
 
@@ -432,6 +432,7 @@ Expected: FAIL — `ModuleNotFoundError: No module named 'agent.tools'`
 from __future__ import annotations
 
 import json
+import os
 import re
 import subprocess
 from dataclasses import dataclass
@@ -516,9 +517,12 @@ def _from_run_results() -> tuple[bool, str]:
 
 
 def _dbt(args: list[str]) -> subprocess.CompletedProcess:
+    # dbt 1.10.x rejects --profiles-dir as a global flag; use the env var.
+    env = {**os.environ, "DBT_PROFILES_DIR": str(DBT_DIR)}
     return subprocess.run(
-        ["dbt", "--no-use-colors", "--profiles-dir", ".", *args],
+        ["dbt", "--no-use-colors", *args],
         cwd=DBT_DIR,
+        env=env,
         capture_output=True,
         text=True,
         timeout=_DBT_TIMEOUT,
